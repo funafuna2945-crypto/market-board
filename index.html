@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>マーケットボード</title>
+<style>
+:root{--bg:#0e1116;--card:#161b22;--ink:#e6edf3;--sub:#8b949e;--line:#30363d;--acc:#2f81f7;--red:#da3633;--org:#d29922;--grn:#3fb950}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+header{position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;justify-content:space-between;padding:10px 12px;background:rgba(14,17,22,.95);border-bottom:1px solid var(--line)}
+h1{font-size:17px;margin:0}
+#clock{color:var(--sub);font-size:13px}
+#status{color:var(--sub);font-size:12px;padding:6px 12px 0}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding:10px 12px 0}
+.tabs button,.btn{flex:none;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:14px;min-height:40px}
+.tabs button.on{outline:2px solid var(--acc);outline-offset:1px}
+.tabs button.warn,h2.warn{background:var(--org);border-color:var(--org);color:#111}
+.tabs button.crash,h2.crash{background:var(--red);border-color:var(--red);color:#fff;animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{filter:brightness(1.35)}}
+@media(prefers-reduced-motion:reduce){.tabs button.crash,h2.crash{animation:none}}
+h2{font-size:14px;color:var(--sub);margin:16px 8px 6px;padding:4px 10px;border-radius:6px;font-weight:700;display:flex;justify-content:space-between;gap:8px}
+h2 small{font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:8px;padding:0 8px}
+@media(max-width:600px){.grid{grid-template-columns:1fr 1fr;gap:6px;padding:0 6px}}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.tile.warn{border:2px solid var(--org)}
+.tile.crash{border:2px solid var(--red);box-shadow:0 0 0 2px rgba(218,54,51,.3)}
+.tile .name{display:flex;justify-content:space-between;gap:6px;font-size:13px;font-weight:700;padding:6px 8px 0}
+.tile .chg{font-variant-numeric:tabular-nums;white-space:nowrap}
+.up{color:var(--grn)}.dn{color:#f85149}
+.tile .w{height:190px}
+#editor{display:none;padding:12px}
+#editor.open{display:block}
+textarea{width:100%;height:340px;background:#0b0e13;color:var(--ink);border:1px solid var(--line);border-radius:8px;font:13px/1.5 ui-monospace,monospace;padding:8px}
+.note{color:var(--sub);font-size:12px;padding:12px}
+.row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<header><h1>マーケットボード</h1><span id="clock"></span><button class="btn" id="editBtn">銘柄編集</button></header>
+<div id="editor">
+  <div class="note" style="padding:0 0 8px">1行1銘柄「セクション,TradingViewシンボル,表示名,Yahooティッカー,しきい値%」。<br>しきい値 -2 → -2%以下で赤・-1%以下でオレンジ。+15 → +15%以上で赤（VIX用）。空欄なら判定なし。</div>
+  <textarea id="ta"></textarea>
+  <div class="row"><button class="btn" id="save">保存して反映</button><button class="btn" id="reset">初期設定に戻す</button></div>
+</div>
+<div id="status">アラート判定：準備中</div>
+<nav class="tabs" id="tabs"></nav>
+<main id="main"></main>
+<p class="note">チャート：TradingView 無料ウィジェット。急落判定：Yahoo Finance（1分ごと更新、数分〜20分遅延あり）。前日終値比で判定。表示されないタイルは「銘柄編集」で差し替えてください。</p>
+<script>
+{
+const DEFAULT=`日本,TVC:NI225,日経平均,^N225,-2
+日本,OANDA:JP225USD,日経225 CFD（夜間も動く）,NKD=F,-2
+日本,CME:NIY1!,日経先物（CME円建て）,NIY=F,-2
+日本,TSE:TOPIX,TOPIX,1306.T,-2
+米国,FOREXCOM:DJI,ダウ平均,^DJI,-2
+米国,FOREXCOM:SPXUSD,S&P500,^GSPC,-2
+米国,NASDAQ:NDX,NASDAQ100,^NDX,-2.5
+米国,FOREXCOM:NSXUSD,NASDAQ100 CFD,NQ=F,-2.5
+米国,NASDAQ:SOX,半導体指数SOX,^SOX,-3
+米国,TVC:VIX,恐怖指数VIX,^VIX,+15
+米国,AMEX:IWM,ラッセル2000（小型株ETF）,IWM,-2.5
+金利,TVC:US10Y,米国債10年,,
+金利,TVC:US02Y,米国債2年,,
+金利,TVC:JP10Y,日本国債10年,,
+為替,FX_IDC:USDJPY,ドル円,USDJPY=X,-1
+為替,FX_IDC:EURJPY,ユーロ円,EURJPY=X,-1
+為替,FX_IDC:AUDJPY,豪ドル円,AUDJPY=X,-1.2
+為替,FX:EURUSD,ユーロドル,EURUSD=X,
+為替,TVC:DXY,ドルインデックス,DX-Y.NYB,
+商品,OANDA:XAUUSD,ゴールド,GC=F,-2
+商品,TVC:USOIL,WTI原油,CL=F,-4
+商品,OANDA:XAGUSD,シルバー,SI=F,-3
+商品,OANDA:XCUUSD,銅,HG=F,-3
+欧州,OANDA:EU50EUR,ユーロストックス50 CFD,^STOXX50E,-2
+欧州,OANDA:DE30EUR,ドイツDAX CFD,^GDAXI,-2
+欧州,OANDA:UK100GBP,英国FTSE100 CFD,^FTSE,-2
+欧州,OANDA:FR40EUR,フランスCAC40 CFD,^FCHI,-2
+欧州,FX_IDC:GBPJPY,ポンド円,GBPJPY=X,-1.2
+アジア,OANDA:HK33HKD,香港ハンセン CFD,^HSI,-2.5
+アジア,OANDA:CN50USD,中国A50 CFD,,
+暗号資産,BITSTAMP:BTCUSD,ビットコイン,BTC-USD,-5
+暗号資産,BITSTAMP:ETHUSD,イーサリアム,ETH-USD,-6
+暗号資産,COINBASE:SOLUSD,ソラナ,SOL-USD,-8`;
+const KEY='mb_symbols_v4';
+let src;try{src=localStorage.getItem(KEY)||DEFAULT}catch(e){src=DEFAULT}
+let current='すべて',list=[],quotes={},lastOk=null;
+const parse=t=>t.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const p=l.split(',').map(s=>s.trim());return{sec:p[0]||'',sym:p[1]||'',name:p[2]||'',yf:p[3]||'',th:p[4]===undefined||p[4]===''?null:Number(p[4])}}).filter(x=>x.sym);
+const main=document.getElementById('main'),tabs=document.getElementById('tabs'),status=document.getElementById('status');
+const LV={none:0,warn:1,crash:2};
+function level(x){
+  const q=quotes[x.yf];if(!q||x.th===null||isNaN(x.th))return'none';
+  const c=q.chg,t=x.th;
+  if(t<0){if(c<=t)return'crash';if(c<=t/2)return'warn'}
+  else{if(c>=t)return'crash';if(c>=t/2)return'warn'}
+  return'none';
+}
+function widget(box,sym){
+  const c=document.createElement('div');c.className='tradingview-widget-container';
+  const w=document.createElement('div');w.className='tradingview-widget-container__widget';c.appendChild(w);
+  const s=document.createElement('script');s.async=true;
+  s.src='https://s3.tradingview.com/external-embedding/embed-widget-mini-symbol-overview.js';
+  s.text=JSON.stringify({symbol:sym,width:'100%',height:'100%',locale:'ja',dateRange:'1D',colorTheme:'dark',isTransparent:true,autosize:true,largeChartUrl:'',chartOnly:false,noTimeScale:false});
+  c.appendChild(s);box.appendChild(c);
+}
+function render(){
+  list=parse(src);
+  const secs=[...new Set(list.map(x=>x.sec))];
+  tabs.innerHTML='';
+  ['すべて',...secs].forEach(n=>{const b=document.createElement('button');b.textContent=n;b.dataset.sec=n;if(n===current)b.classList.add('on');b.onclick=()=>{current=n;render()};tabs.appendChild(b)});
+  main.innerHTML='';
+  secs.filter(s=>current==='すべて'||s===current).forEach(sec=>{
+    const h=document.createElement('h2');h.dataset.sec=sec;
+    const hs=document.createElement('span');hs.textContent=sec;const hm=document.createElement('small');
+    h.append(hs,hm);main.appendChild(h);
+    const g=document.createElement('div');g.className='grid';main.appendChild(g);
+    list.filter(x=>x.sec===sec).forEach(x=>{
+      const t=document.createElement('div');t.className='tile';x.el=t;
+      const n=document.createElement('div');n.className='name';
+      const nn=document.createElement('span');nn.textContent=x.name||x.sym;
+      const cg=document.createElement('span');cg.className='chg';x.chgEl=cg;
+      n.append(nn,cg);t.appendChild(n);
+      const w=document.createElement('div');w.className='w';t.appendChild(w);g.appendChild(t);
+      widget(w,x.sym);
+    });
+  });
+  paint();
+}
+function paint(){
+  const secLv={};
+  list.forEach(x=>{
+    const lv=level(x);
+    secLv[x.sec]=Math.max(secLv[x.sec]||0,LV[lv]);
+    if(x.el){x.el.classList.remove('warn','crash');if(lv!=='none')x.el.classList.add(lv)}
+    const q=quotes[x.yf];
+    if(x.chgEl){if(q){const c=q.chg;x.chgEl.textContent=(c>=0?'+':'')+c.toFixed(2)+'%';x.chgEl.className='chg '+(c>=0?'up':'dn')}else x.chgEl.textContent=''}
+  });
+  let all=0;
+  document.querySelectorAll('[data-sec]').forEach(el=>{
+    const s=el.dataset.sec;const v=s==='すべて'?Math.max(0,...Object.values(secLv)):(secLv[s]||0);
+    if(s!=='すべて')all=Math.max(all,v);
+    el.classList.remove('warn','crash');
+    if(v===1)el.classList.add('warn');if(v===2)el.classList.add('crash');
+    const m=el.querySelector('small');if(m)m.textContent=v===2?'急落':v===1?'注意':'';
+  });
+}
+async function refresh(){
+  const ts=[...new Set(list.map(x=>x.yf).filter(Boolean))];
+  if(!ts.length)return;
+  try{
+    const r=await fetch('/.netlify/functions/quotes?t='+encodeURIComponent(ts.join(',')),{cache:'no-store'});
+    if(!r.ok)throw 0;
+    const j=await r.json();
+    quotes={};for(const k in j)if(j[k]&&typeof j[k].chg==='number')quotes[k]=j[k];
+    lastOk=new Date();
+    status.textContent='アラート判定：'+lastOk.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})+' 更新（'+Object.keys(quotes).length+'/'+ts.length+'銘柄取得）';
+    paint();
+  }catch(e){
+    status.textContent=lastOk?'アラート判定：取得失敗（前回 '+lastOk.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})+'）':'アラート判定：オフ（Netlifyに置くと動きます）';
+  }
+}
+const ed=document.getElementById('editor'),ta=document.getElementById('ta');
+document.getElementById('editBtn').onclick=()=>{ta.value=src;ed.classList.toggle('open')};
+document.getElementById('save').onclick=()=>{src=ta.value;try{localStorage.setItem(KEY,src)}catch(e){}ed.classList.remove('open');render();refresh()};
+document.getElementById('reset').onclick=()=>{ta.value=DEFAULT};
+const clock=document.getElementById('clock');
+const tick=()=>{clock.textContent=new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',second:'2-digit'})};
+tick();setInterval(tick,1000);
+render();refresh();setInterval(refresh,60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+}
+</script>
+</body>
+</html>
